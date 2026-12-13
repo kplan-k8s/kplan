@@ -1,0 +1,48 @@
+#!/bin/sh
+# Usage: kplan-leakcheck DIR...
+#        kplan-leakcheck --range 'REVISIONS' DIR
+#
+# Fails if one of the strings in KPLAN_LEAK_STRINGS (separated by whitespace, compared
+# case-insensitively) appears in the git repositories DIR: in their files (tracked and new, not
+# ignored) or, with --range, in the commits of `git log REVISIONS` (changes, messages, authors
+# and committers).
+# The kplan wrapper's Makefile sets KPLAN_LEAK_STRINGS from its settings.
+set -u
+set -f # REVISIONS are split into words, not globbed
+
+range=
+if [ "${1:-}" = --range ]; then
+	range=$2
+	shift 2
+fi
+if [ -z "$(echo ${KPLAN_LEAK_STRINGS:-})" ]; then
+	echo "leakcheck: no private settings configured, nothing to check"
+	exit 0
+fi
+patterns=$(mktemp)
+trap 'rm -f "$patterns"' EXIT
+printf '%s\n' ${KPLAN_LEAK_STRINGS} >"$patterns"
+
+status=0
+for d in "$@"; do
+	if ! git -C "$d" rev-parse --git-dir >/dev/null 2>&1; then
+		echo "leakcheck: $d: not a git repository" >&2
+		status=1
+		continue
+	fi
+	if [ -n "$range" ]; then
+		found=$(git -C "$d" log -p --format='commit %H%nAuthor: %an <%ae>%nCommitter: %cn <%ce>%n%B' $range | grep -n -i -F -f "$patterns")
+		where="commits ($range)"
+	else
+		found=$(git -C "$d" grep -n -I -i -F --untracked -f "$patterns")
+		where="files"
+	fi
+	if [ -n "$found" ]; then
+		echo "leakcheck: $d: private settings in $where:" >&2
+		echo "$found" | sed 's/^/    /' >&2
+		status=1
+	else
+		echo "leakcheck: $d: ok ($where)"
+	fi
+done
+exit $status

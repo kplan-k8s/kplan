@@ -1,0 +1,48 @@
+#!/bin/sh
+# Usage: kplan-publish REMOTE DIR...
+#
+# Publishes the public sub-repositories DIR: for each, the current branch and its tags go to the
+# git remote REMOTE (the public repository; OCI modules are then pushed by its workflows). Before
+# asking for confirmation it runs the leak check on the files and on the outgoing commits, and
+# shows what would be pushed. KPLAN_LEAK_STRINGS as for kplan-leakcheck.
+set -u
+remote=$1
+shift
+bin=$(cd "$(dirname "$0")" && pwd)
+
+"$bin/kplan-leakcheck" "$@" || { echo "publish: aborted, nothing pushed" >&2; exit 1; }
+
+todo=
+for d in "$@"; do
+	branch=$(git -C "$d" symbolic-ref --short -q HEAD) || { echo "publish: $d: detached HEAD, skipped" >&2; continue; }
+	if ! git -C "$d" remote get-url "$remote" >/dev/null 2>&1; then
+		echo "publish: $d: no remote '$remote', skipped" >&2
+		continue
+	fi
+	if [ -n "$(git -C "$d" status --porcelain --untracked-files=no)" ]; then
+		echo "publish: $d: uncommitted changes (not published)" >&2
+	fi
+	git -C "$d" fetch -q "$remote" || { echo "publish: $d: fetch from '$remote' failed" >&2; exit 1; }
+	"$bin/kplan-leakcheck" --range "HEAD --not --remotes=$remote" "$d" || { echo "publish: aborted, nothing pushed" >&2; exit 1; }
+	plan=$(git -C "$d" push --dry-run --no-verify --porcelain --follow-tags "$remote" "HEAD:refs/heads/$branch" 2>&1 | grep -v '^\(To \|Done$\)' | grep -v '^=')
+	if [ -z "$plan" ]; then
+		echo "publish: $d: up to date"
+		continue
+	fi
+	echo "publish: $d ($branch -> $(git -C "$d" remote get-url "$remote")):"
+	git -C "$d" log --oneline "HEAD" --not --remotes="$remote" | sed 's/^/    /'
+	echo "$plan" | sed 's/^/    /'
+	todo="$todo $d"
+done
+
+if [ -z "$todo" ]; then
+	echo "publish: nothing to push"
+	exit 0
+fi
+printf 'Push%s to the public remote %s? Type "yes" to continue: ' "$todo" "'$remote'"
+read -r answer </dev/tty 2>/dev/null || answer=
+[ "$answer" = yes ] || { echo "publish: aborted, nothing pushed"; exit 1; }
+for d in $todo; do
+	branch=$(git -C "$d" symbolic-ref --short HEAD)
+	git -C "$d" push --follow-tags "$remote" "HEAD:refs/heads/$branch" || { echo "publish: $d: push failed" >&2; exit 1; }
+done

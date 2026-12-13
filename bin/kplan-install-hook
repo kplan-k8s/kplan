@@ -1,0 +1,21 @@
+#!/bin/sh
+# Usage: kplan-install-hook DIR
+# Installs the kplan wrapper's pre-push hook (bin/kplan-pre-push) in the git repository DIR.
+# An existing pre-push hook that is not the wrapper's is left alone.
+set -eu
+dir=$1
+wrapper=$(cd "$(dirname "$0")/.." && pwd)
+hooks=$(cd "$dir" && cd "$(git rev-parse --git-path hooks)" && pwd)
+hook=$hooks/pre-push
+marker="kplan wrapper pre-push hook"
+if [ -e "$hook" ] && ! grep -q "$marker" "$hook"; then
+	echo "$dir: has its own pre-push hook ($hook); not replaced, call $wrapper/bin/kplan-pre-push from it" >&2
+	exit 0
+fi
+cat >"$hook" <<HOOK
+#!/bin/sh
+# $marker (installed by 'make hooks' in $wrapper)
+exec "$wrapper/bin/kplan-pre-push" "\$@"
+HOOK
+chmod +x "$hook"
+echo "$dir: pre-push hook installed"

@@ -1,0 +1,9 @@
+# The wrapper tracks only its own files: everything else is a sub-repository (each with its own
+# git repository), kplan-local.mk (personal settings) or local.
+/*
+!/.gitignore
+!/Makefile
+!/README.md
+!/LICENSE
+!/bin/
+!/kplan-settings.mk
